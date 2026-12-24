@@ -42,7 +42,7 @@ project's back end (the Link and the GameDB) does the checks.
 ```
 game: lk_fetch_open("https://cdn.example.com/dlc/level9.bin")          -> mailbox -> Link
 Link: is the mailbox open?            (the firmware did it only with the user's consent, 12.2)
-      is the SDK on?                  (operator policy LPOL_F_SDK, the user's Link setting)
+      is the SDK on?                  (host state READY, section 10.1; the user's Link setting)
 Link -> GameDB  POST /v1/sdk/fetch {app_id, crc, url}
 GameDB: game registered and enabled? URL on an approved domain of that game? opens per minute left?
         -> {mode: direct|proxy, ticket, max_bytes}          (or 403 domain / not_registered, 429 rate)
@@ -87,7 +87,7 @@ data continues there, one that does not answers `200` from offset 0 (flag `PARTI
 
 **Without the pieces**: no sd2snes+ / old firmware / no consent → the library's `lk_detect` fails and the game
 plays offline. No Link / an old Link → host state 0, the open times out on the game's side (the library gives up
-after the game's own timeout). No internet → `E_OFFLINE`. SDK off by policy or by the user → host state
+after the game's own timeout). No internet → `E_OFFLINE`. SDK not available, or off in the user's settings → host state
 `POLICY_OFF` / `USER_OFF`, every fetch `E_DENIED`. Game not registered, domain not approved → `E_DENIED(1)` /
 `E_DOMAIN`. Too many opens → `E_RATE`. Every error has a short readable text in the library (`lk_errstr` in C,
 `lk_errtext` in ca65 and asar).
@@ -213,7 +213,7 @@ registers; `address.v`, `IS_PATCH`). With bits 3-2 set, an access to `$E0-$EF:00
 - The game can write `$2BB2` only when bit 0 (BRAM write) is set or while the in-game hook runs (`main.v`: the latch
   takes `SNES_DATA` when `snescmd_unlock | feat_cmd_unlock | map_snescmd_wr_unlock`). With bit 0 clear the game cannot
   change the register, so it can never open `$F0-$FF` (configuration, NETBLK, the menu's request queue, the Link
-  Play block, the policy block) nor write the BRAM (the hook's code, `MCU_CMD`).
+  Play block, other firmware blocks) nor write the BRAM (the hook's code, `MCU_CMD`).
 - The FPGA closes nothing by itself; the firmware writes `$2BB2 = 0` at every load of a map-1 core
   (`linkplay_core`), so a previous game's window never leaks into the next one, and then `$0E` for an SDK game.
 - `FEAT_CMD_UNLOCK` is never used for the SDK (it would open the BRAM for writing and switch the hook off).
@@ -436,7 +436,7 @@ continues with `RESUME`, section 1A).
 **Extensions.** TIME (section 8.3), LED (8.4), IDENTITY (8.5), KV (8.6), scores (8.7), PRESENCE (8.9) and rooms
 (8.10) are specified for a later version and served only by the mock (`mock/`) when it plays the Link through a
 usb2snes server. The sd2snes+ Link of this version answers each of them `E_UNSUPPORTED` (`E_DENIED` while the SDK is
-switched off, `POLICY_OFF` / `USER_OFF`, which is checked first), also in developer mode (its server is never asked),
+not available, `POLICY_OFF` / `USER_OFF`, which is checked first), also in developer mode (its server is never asked),
 and the GameDB has none of their routes (section 11.3). A game that uses one must treat `E_UNSUPPORTED` as "not
 available" (`examples/hello` uses TIME and KV: it runs against the mock only).
 
@@ -590,7 +590,7 @@ NATs cannot be punched), with room kind `"sdk"`. Both consoles must run a game w
   never duplicated, order kept per channel by the host (late ones dropped). Rate: 60 datagrams and 12 KB per second.
 - Event `$C1 ROOM_STATE`: `+0 u8 state` (1 waiting: the code is valid; 2 matched: connecting; 3 connected;
   4 closed), `+1 u8 seat (0 creator, 1 joiner)`, `+2 u8 reason (when closed: 0 left, 1 peer left, 2 expired,
-  3 failed to connect, 4 policy, 5 kind not allowed)`, `+3 char[6] code`, `+9 u8[8] peer player_id`.
+  3 failed to connect, 4 not available, 5 kind not allowed)`, `+3 char[6] code`, `+9 u8[8] peer player_id`.
 - Event `$C2 PEER_DATA`: `+0 u8 channel`, `+1 data`. Dropped (not queued) when the response ring is full; the host
   then sends, as soon as there is room, one event `$C3 PEER_DROPS`: `+0 u16 datagrams dropped since the last one`.
 
@@ -692,7 +692,7 @@ ones the same way before using the network.
 |---|---|---|---|
 | 0 | `ABSENT` | no host wrote the mailbox yet (no Link, an old Link, Link still starting) | nothing |
 | 1 | `READY` | serving | the services in `B+$46` (in this version: core without TIME, and http; section 8.0) |
-| 2 | `POLICY_OFF` | the operator switched the SDK off (globally or for this app_id) | HELLO, STATUS |
+| 2 | `POLICY_OFF` | the SDK is not available to this game | HELLO, STATUS |
 | 3 | `BUSY` | another exclusive session runs on the Link (Link Play, link cable) | HELLO, STATUS (the rest: `E_BUSY`; TIME and LED would be served here, but they are extensions the Link of this version does not have, section 8.0) |
 | 4 | `USER_OFF` | the user switched "Games may use the Link" off in the Link's settings | HELLO, STATUS |
 
@@ -707,7 +707,7 @@ enabled), bit 3 `DEVMODE` (section 12.5), bit 4 `RA` (reserved: always clear, be
 | `$00` | `OK` | per op |
 | `$01` | `E_UNSUPPORTED` | none (unknown op: a newer library on an older Link) |
 | `$02` | `E_BADREQ` | none (bad length, field out of range, epoch mismatch) |
-| `$03` | `E_DENIED` | `+0 u8 reason`: 1 not registered, 2 policy, 3 user setting, 4 needs a paired account, 5 not in this state, 6 app disabled |
+| `$03` | `E_DENIED` | `+0 u8 reason`: 1 not registered, 2 the SDK is not available, 3 user setting, 4 needs a paired account, 5 not in this state, 6 app disabled |
 | `$04` | `E_OFFLINE` | none |
 | `$05` | `E_BUSY` | none (too many in flight, another session) |
 | `$06` | `E_RATE` | `+0 u16 retry after (s)` |
@@ -734,7 +734,7 @@ enabled), bit 3 `DEVMODE` (section 12.5), bit 4 `RA` (reserved: always clear, be
 | SDK firmware, user declined / no way to ask / stored "never" | status 2 / 5 / 4 | offline, the window stays closed (`$E0-$EF` is ROM/open bus as usual) |
 | SDK firmware, no Link plugged | status 1, mailbox, host state 0 forever | `lk_open` times out; the game may retry later |
 | Link without the SDK module (older Link) | status 1, host state 0 | same as no Link |
-| Link with the module, SDK switched off by policy | host state 2 | only HELLO/STATUS |
+| Link with the module, SDK not available to this game | host state 2 | only HELLO/STATUS |
 | Link busy with Link Play / link cable | host state 3 | HELLO and STATUS only; the rest `E_BUSY` |
 | Unregistered game (app_id 0 or unknown) | state 1, `REGISTERED` clear, services = core | network ops `E_DENIED(1)`; its folder on the card works |
 | Developer mode on that Link | state 1, `DEVMODE` set | every service, against the developer's server (section 12.5) |
@@ -820,11 +820,15 @@ the game can show it. The mock in `mock/` is such a server. The firmware's conse
 A game with the mailbox open runs with RetroAchievements off (not only out of hardcore), as a game in Link Play mode
 does: the firmware publishes `NB_GF_RA_OFF` and forces no hook, and the Link does not follow it.
 
-### 12.7 Kill switches
-- Global: the remote policy's function flag **`LPOL_F_SDK` (`0x0200`, name `"sdk"`)**: off → host state
-  `POLICY_OFF` for every game. Applied at once (a session in progress gets `HOST_STATE`).
-- Per game: the registry's `enabled = false` → `E_DENIED(6)` for network ops and host state `POLICY_OFF`.
-- Per user: the Link setting "Games may use the Link" (default on) → `USER_OFF`.
+### 12.7 When the SDK is not available
+A game must be ready for the SDK not to answer its requests, at `lk_open` or in the middle of a session (a session in
+progress gets the `HOST_STATE` event, section 8.11):
+- Host state `POLICY_OFF`: the SDK is not available. HELLO and STATUS are served; every other op answers `E_DENIED(2)`.
+- Host state `POLICY_OFF` with `E_DENIED(6)` on network ops: the game's registry entry is not enabled (section 12.1).
+- Host state `USER_OFF`: the user turned off the Link setting "Games may use the Link" (default on). HELLO and STATUS
+  are served; every other op answers `E_DENIED(3)`.
+
+In the three cases the game goes on offline, and may look at the host state again later.
 
 ---
 
@@ -840,7 +844,8 @@ does: the firmware publishes `NB_GF_RA_OFF` and forces no hook, and the Link doe
 - All sizes are bounded and validated by the host; a hostile game can at worst waste its own quotas.
 - The cloud authenticates the Link (device token) and scopes everything by `(app_id, player)`; the game never sees a
   token.
-- The registry can turn a game off without a firmware update; the policy can turn the whole SDK off.
+- Being registered is no guarantee of service: a game always handles `POLICY_OFF` and `E_DENIED` (section 12.7) and
+  stays playable offline.
 
 ---
 

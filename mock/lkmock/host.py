@@ -26,7 +26,7 @@ class HostConfig:
     paired: bool = True
     devmode: bool = True            # the mock is a developer-mode server (SPEC 12.5)
     ra: bool = False
-    policy_off: bool = False        # LPOL_F_SDK off (SPEC 12.7)
+    policy_off: bool = False        # host state POLICY_OFF (SPEC 12.7)
     user_off: bool = False          # "Games may use the Link" off
     busy: bool = False              # Link Play / link cable session
     max_inflight: int = 8
