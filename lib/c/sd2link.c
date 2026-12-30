@@ -279,6 +279,34 @@ lk_u8 lk_peer_send(lk_u8 channel, const void *data, lk_u8 len) {
   return finish();
 }
 
+lk_u8 lk_sock_open(const char *url, lk_u8 ulen, lk_u8 flags) {
+  if(3 + (lk_u16)ulen > LK_MAX_PAYLOAD) return 0;
+  begin(LK_OP_SOCK_OPEN, 0);
+  put8(flags); put8(0); put8(ulen); putn(url, ulen);
+  return finish();
+}
+
+lk_u8 lk_sock_send(lk_u8 sock, const void *data, lk_u8 len) {
+  if(2 + (lk_u16)len > LK_MAX_PAYLOAD) return 0;
+  begin(LK_OP_SOCK_SEND, 1);
+  put8(sock); put8(0); putn(data, len);
+  return finish();
+}
+
+lk_u8 lk_sock_send_bulk(lk_u8 sock, lk_u16 bulk_off, lk_u16 len) {
+  begin(LK_OP_SOCK_SEND, 0);
+  put8(sock); put8(LK_SKS_BULK); put16(bulk_off); put16(len);
+  return finish();
+}
+
+lk_u8 lk_sock_recv(lk_u8 sock, lk_u16 bulk_off, lk_u16 max) {
+  begin(LK_OP_SOCK_RECV, 0);
+  put8(sock); put8(0); put16(bulk_off); put16(max);
+  return finish();
+}
+
+lk_u8 lk_sock_close(lk_u8 sock) { begin(LK_OP_SOCK_CLOSE, 0); put8(sock); return finish(); }
+
 void lk_bulk_read(lk_u16 off, void *dst, lk_u16 n) {
   lk_u8 *d = (lk_u8 *)dst;
   lk_u16 i;

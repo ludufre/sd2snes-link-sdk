@@ -100,6 +100,7 @@ def make_handler(sv: Services):
                 return self._json(200, {"app_id": m.group(1), "name": app.name, "enabled": app.enabled,
                                         "registered": app.registered, "dev": not app.registered,
                                         "services": app.services, "domains": app.domains,
+                                        "sockets": bool(app.services & P.SV_SOCKET),
                                         "boards": [{"id": k, "order": v} for k, v in app.boards.items()]})
             m = re.fullmatch(r"/v1/sdk/identity/([0-9a-f]{16})", path)
             if m and method == "GET":
@@ -167,15 +168,30 @@ def make_handler(sv: Services):
                 if c is None:
                     return self._json(400, {"error": "bad_request", "message": "app_id"})
                 target = body.get("target", "memory")      # FETCH_OPEN = memory, FILE_FETCH = file (SPEC 8.12)
-                if target not in ("memory", "file"):
+                if target not in ("memory", "file", "socket"):
                     return self._json(400, {"error": "bad_request", "message": "target"})
-                if target == "file" and body.get("method", "GET") != "GET":
+                if target != "memory" and body.get("method", "GET") != "GET":
                     return self._json(400, {"error": "bad_request", "message": "method"})
+                if target == "socket":
+                    old = body.get("renew")
+                    host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+                    if old is not None:
+                        t = tickets.get(str(old))
+                        if t is None or (t[0], t[1], t[2]) != (c.app_id, c.account, str(body.get("url", ""))) or t[2] in sv.withdrawn:
+                            return self._json(403, {"error": "not_registered", "message": "renew"})
+                        return self._json(200, {"mode": "direct", "ticket": old, "ttl": sv.sock_ttl, "target": target})
+                    st, url = sv.sock_check(c, str(body.get("url", "")).encode(), {host})
+                    if st != P.OK:
+                        return self._err(st, struct.pack("<H", 60) if st == P.E_RATE else b"")
+                    ticket = hmac.new(sv.secret, f"{c.app_id.hex()}|{c.account}|{url}|socket".encode(), hashlib.sha256).hexdigest() * 8
+                    tickets[ticket] = (c.app_id, c.account, url, "direct", 1 << 40)
+                    sv.count_usage(c.app_id, c.account, 0, 1)
+                    return self._json(200, {"mode": "direct", "ticket": ticket, "ttl": sv.sock_ttl, "target": target})
                 st, url, mode = sv.fetch_check(c, str(body.get("url", "")).encode(), body.get("method", "GET"))
                 if st != P.OK:
                     return self._err(st, struct.pack("<H", 60) if st == P.E_RATE else b"")
                 app = sv.app(c.app_id)
-                ticket = hmac.new(sv.secret, f"{c.app_id.hex()}|{c.account}|{url}".encode(), hashlib.sha256).hexdigest()
+                ticket = hmac.new(sv.secret, f"{c.app_id.hex()}|{c.account}|{url}".encode(), hashlib.sha256).hexdigest() * 8
                 limit = app.limits.get("file_bytes", FILE_MAX_BYTES) if target == "file" \
                     else app.limits.get("fetch_bytes", FETCH_MAX_BYTES)
                 tickets[ticket] = (c.app_id, c.account, url, mode, limit)

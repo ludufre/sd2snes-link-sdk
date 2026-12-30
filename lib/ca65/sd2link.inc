@@ -6,7 +6,7 @@
 SD2LINK_INC = 1
 
 LK_LIB_MAJOR        = 1
-LK_LIB_MINOR        = 0
+LK_LIB_MINOR        = 2
 
 ; ---- identification block (IDREG v3), banks $00-$3F/$80-$BF
 LK_IDREG            = $002BC0
@@ -81,6 +81,9 @@ LK_SV_SCORE         = $0010
 LK_SV_HTTP          = $0020
 LK_SV_PRESENCE      = $0040
 LK_SV_ROOMS         = $0080
+LK_SV_KEYB          = $0100
+LK_SV_MSG           = $0200
+LK_SV_SOCKET        = $0400
 
 ; ---- ops (a response is op | $80)
 LK_OP_HELLO         = $01
@@ -107,6 +110,10 @@ LK_OP_ROOM_CREATE   = $30
 LK_OP_ROOM_JOIN     = $31
 LK_OP_ROOM_LEAVE    = $32
 LK_OP_PEER_SEND     = $33
+LK_OP_SOCK_OPEN     = $34
+LK_OP_SOCK_SEND     = $35
+LK_OP_SOCK_RECV     = $36
+LK_OP_SOCK_CLOSE    = $37
 LK_RSP              = $80
 LK_EV_HOST_STATE    = $C0
 LK_EV_ROOM_STATE    = $C1
@@ -145,6 +152,21 @@ LK_FR_NO_LENGTH     = $10
 LK_FD_EOF           = $01       ; read answer flags
 LK_FETCH_READ_MAX   = 32768     ; one read at most (the game names a range of the bulk area)
 LK_FETCH_DEPTH      = 4         ; reads of one stream in flight at once, answered in order
+
+LK_SOCK_MSG_MAX     = 4096
+LK_SOCK_DEPTH       = 4
+LK_REMOTE_HTTP      = 6
+LK_SKO_LATEST       = $01
+LK_SKS_TEXT         = $01
+LK_SKS_BULK         = $02
+LK_SKR_TEXT         = $01
+LK_SKR_CUT          = $02
+LK_SKR_CLOSED       = $80
+LK_SKW_GAME         = 0
+LK_SKW_SERVER       = 1
+LK_SKW_LOST         = 2
+LK_SKW_PROTOCOL     = 3
+LK_SKW_WITHDRAWN    = 4
 
 ; ---- FILES (SPEC 8.12): the game's own folder on the card
 LK_FILE_NAME_MAX    = 32        ; 1-32 of [A-Za-z0-9._-], not starting with '.'

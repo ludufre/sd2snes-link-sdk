@@ -2,7 +2,7 @@
 ; SPDX-License-Identifier: MIT
 
 !LK_LIB_MAJOR = $01
-!LK_LIB_MINOR = $00
+!LK_LIB_MINOR = $02
 !LK_IDREG = $2BC0
 !LK_IDREG_MAGIC = $53
 !LK_IDREG_CAP_SDK = $10
@@ -63,6 +63,9 @@
 !LK_SV_HTTP = $20
 !LK_SV_PRESENCE = $40
 !LK_SV_ROOMS = $80
+!LK_SV_KEYB = $100
+!LK_SV_MSG = $200
+!LK_SV_SOCKET = $400
 !LK_OP_HELLO = $01
 !LK_OP_STATUS = $02
 !LK_OP_TIME = $03
@@ -87,6 +90,10 @@
 !LK_OP_ROOM_JOIN = $31
 !LK_OP_ROOM_LEAVE = $32
 !LK_OP_PEER_SEND = $33
+!LK_OP_SOCK_OPEN = $34
+!LK_OP_SOCK_SEND = $35
+!LK_OP_SOCK_RECV = $36
+!LK_OP_SOCK_CLOSE = $37
 !LK_RSP = $80
 !LK_EV_HOST_STATE = $C0
 !LK_EV_ROOM_STATE = $C1
@@ -121,6 +128,20 @@
 !LK_FD_EOF = $01    ; read answer flags
 !LK_FETCH_READ_MAX = $8000    ; one read at most (the game names a range of the bulk area)
 !LK_FETCH_DEPTH = $04    ; reads of one stream in flight at once, answered in order
+!LK_SOCK_MSG_MAX = $1000
+!LK_SOCK_DEPTH = $04
+!LK_REMOTE_HTTP = $06
+!LK_SKO_LATEST = $01
+!LK_SKS_TEXT = $01
+!LK_SKS_BULK = $02
+!LK_SKR_TEXT = $01
+!LK_SKR_CUT = $02
+!LK_SKR_CLOSED = $80
+!LK_SKW_GAME = $00
+!LK_SKW_SERVER = $01
+!LK_SKW_LOST = $02
+!LK_SKW_PROTOCOL = $03
+!LK_SKW_WITHDRAWN = $04
 !LK_FILE_NAME_MAX = $20    ; 1-32 of [A-Za-z0-9._-], not starting with '.'
 !LK_FILE_READ_MAX = $8000
 !LK_TAG_NONE = $00    ; fire-and-forget

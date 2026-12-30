@@ -76,6 +76,11 @@ lk_u8 lk_file_list(lk_u16 first);
 lk_u8 lk_file_read(const char *name, lk_u8 nlen, lk_u32 offset, lk_u16 bulk_off, lk_u16 max);
 lk_u8 lk_file_delete(const char *name, lk_u8 nlen);
 lk_u8 lk_file_space(void);
+lk_u8 lk_sock_open(const char *url, lk_u8 ulen, lk_u8 flags);
+lk_u8 lk_sock_send(lk_u8 sock, const void *data, lk_u8 len);
+lk_u8 lk_sock_send_bulk(lk_u8 sock, lk_u16 bulk_off, lk_u16 len);
+lk_u8 lk_sock_recv(lk_u8 sock, lk_u16 bulk_off, lk_u16 max);
+lk_u8 lk_sock_close(lk_u8 sock);
 const char *lk_errstr(lk_u8 status);   /* a short readable text for a status code */
 lk_u8 lk_presence(const char *text, lk_u8 len);                                    /* fire-and-forget */
 lk_u8 lk_room_create(void);

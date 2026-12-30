@@ -669,6 +669,78 @@ lk_fetch_close:
     ldx.w #!LKS_PAYLOAD+1
     %lk_done()
 
+lk_sock_open:
+    %lk_enter()
+    pha
+    lda.b #!LK_OP_SOCK_OPEN
+    jsr lk_begin_i
+    pla
+    sta.w !lk_req+!LKS_PAYLOAD+0
+    stz.w !lk_req+!LKS_PAYLOAD+1
+    lda.w !lk_len
+    sta.w !lk_req+!LKS_PAYLOAD+2
+    ldx.w #!LKS_PAYLOAD+3
+    jsr lk_cpptr_i
+    %lk_done()
+
+lk_sock_send:
+    %lk_enter()
+    pha
+    lda.b #!LK_OP_SOCK_SEND
+    jsr lk_begin_i
+    stz.w !lk_req+!LKS_TAG
+    pla
+    sta.w !lk_req+!LKS_PAYLOAD+0
+    stz.w !lk_req+!LKS_PAYLOAD+1
+    ldx.w #!LKS_PAYLOAD+2
+    jsr lk_cpptr_i
+    %lk_done()
+
+lk_sock_send_bulk:
+    %lk_enter()
+    pha
+    phx
+    phy
+    lda.b #!LK_OP_SOCK_SEND
+    jsr lk_begin_i
+    ply
+    sty.w !lk_req+!LKS_PAYLOAD+4
+    plx
+    stx.w !lk_req+!LKS_PAYLOAD+2
+    pla
+    sta.w !lk_req+!LKS_PAYLOAD+0
+    lda.b #!LK_SKS_BULK
+    sta.w !lk_req+!LKS_PAYLOAD+1
+    ldx.w #!LKS_PAYLOAD+6
+    %lk_done()
+
+lk_sock_recv:
+    %lk_enter()
+    pha
+    phx
+    phy
+    lda.b #!LK_OP_SOCK_RECV
+    jsr lk_begin_i
+    ply
+    sty.w !lk_req+!LKS_PAYLOAD+4
+    plx
+    stx.w !lk_req+!LKS_PAYLOAD+2
+    pla
+    sta.w !lk_req+!LKS_PAYLOAD+0
+    stz.w !lk_req+!LKS_PAYLOAD+1
+    ldx.w #!LKS_PAYLOAD+6
+    %lk_done()
+
+lk_sock_close:
+    %lk_enter()
+    pha
+    lda.b #!LK_OP_SOCK_CLOSE
+    jsr lk_begin_i
+    pla
+    sta.w !lk_req+!LKS_PAYLOAD+0
+    ldx.w #!LKS_PAYLOAD+1
+    %lk_done()
+
 ; ---- FILES (SPEC 8.12): the game's own folder on the card. Same arguments and answers as
 ; lib/ca65/sd2link.s: lk_file_fetch = url at lk_ptr/lk_len, A = flags, etag at lk_vptr/lk_vlen, the
 ; name's far pointer at !lk_arg+0..2 and its length at !lk_arg+3.

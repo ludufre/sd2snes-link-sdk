@@ -1,6 +1,7 @@
 # sd2snes+ Link SDK specification, v1
 
-Status: draft 3.
+Status: draft 4. It adds protocol 2: the keyboard (section 8.13), messages between friends (section 8.14) and sockets
+(section 8.15). Protocol 2 is in beta (firmware 3.2 and Link 1.2); the first betas of it have no sockets.
 
 This document describes how a SNES game (homebrew or a patched commercial game) talks to the **sd2snes+ Link**, the
 network dongle of the sd2snes / FXPAK PRO "sd2snes+" firmware, through the cartridge. It is written so that the game
@@ -281,7 +282,7 @@ Base `B` = `{IDREG+6}:0000` = `$EF0000` (65816 address and USB/PSRAM address are
 | `$44` | 1 | heartbeat: +1 at least once per second while the host serves | host |
 | `$45` | 1 | host flags (section 10.2) | host |
 | `$46` | 2 | services available now (section 8.0) | host |
-| `$48` | 1 | protocol version = 1 | host |
+| `$48` | 1 | protocol version: 1 or 2 (sections 8.13 to 8.15); see section 11.4 | host |
 | `$49` | 1 | max requests in flight (8) | host |
 | `$4A` | 2 | max payload per slot (248) | host |
 | `$4C` | 4 | reserved, 0 | host |
@@ -432,6 +433,9 @@ continues with `RESUME`, section 1A).
 | 5 | http | FETCH_OPEN, FETCH_READ, FETCH_CLOSE (section 8.8, the main service); FILE_* (section 8.12) | yes (+ approved domains) | yes (FILE_LIST/READ/DELETE/SPACE: no, section 8.12) | **yes** |
 | 6 | presence | PRESENCE | yes | yes | no (`E_UNSUPPORTED`) |
 | 7 | rooms | ROOM_CREATE, ROOM_JOIN, ROOM_LEAVE, PEER_SEND | yes | yes | no (`E_UNSUPPORTED`) |
+| 8 | keyb | KEYB (section 8.13) | no | no | yes, from protocol 2 |
+| 9 | msg | MSG_SEND, MSG_FRIENDS, MSG_OPEN (section 8.14) | yes (+ messages allowed, + a paired account) | yes | yes, from protocol 2 |
+| 10 | socket | SOCK_OPEN, SOCK_SEND, SOCK_RECV, SOCK_CLOSE (section 8.15) | yes (+ sockets allowed, + approved domains) | yes | no: protocol 2 |
 
 **Extensions.** TIME (section 8.3), LED (8.4), IDENTITY (8.5), KV (8.6), scores (8.7), PRESENCE (8.9) and rooms
 (8.10) are specified for a later version and served only by the mock (`mock/`) when it plays the Link through a
@@ -446,7 +450,7 @@ An unregistered game (app_id 0, or unknown/disabled in the registry) gets only `
 
 ### 8.1 `$01 HELLO` (core)
 Request: `+0 u8 lib_major (1)`, `+1 u8 lib_minor`, `+2 u16 lib_flags (0)`.
-Response: `+0 u8 protocol (1)`, `+1 u8 host state`, `+2 u8 host flags`, `+3 u8 max in flight`, `+4 u16 services`,
+Response: `+0 u8 protocol (what both sides speak, section 11.4)`, `+1 u8 host state`, `+2 u8 host flags`, `+3 u8 max in flight`, `+4 u16 services`,
 `+6 u16 max payload`, `+8 char[16] host version` (NUL-terminated). Always answered, whatever the state.
 
 ### 8.2 `$02 STATUS` (core)
@@ -661,6 +665,152 @@ and an MSU-1 track would pause for all of it. So:
   card transfers run. A game's folder is never a save, so nothing the game has open can be overwritten.
 - Recommended for the game: download in a "downloading" screen with the progress, and keep audio on SPC, not MSU-1.
 
+### 8.13 Keyboard (keyb, protocol 2)
+
+A Bluetooth keyboard paired with the Link. No registration and no internet.
+
+- `$38 KEYB` request: `+0 u8 action (0 close, 1 open, 2 look)`, `+1 u8 flags (bit 0: the repeats too)`. Response:
+  `+0 u8 state (bit 0 paired, bit 1 switched on by the user, bit 2 connected, bit 3 open for this session)`, `+1 u8
+  layout (0 US, 1 ABNT2, 2 US International)`, `+2 u8 modifiers held (the HID byte)`, `+3 u8 locks (bit 0 Caps, bit 1
+  Num)`. Open starts the events, until close or the end of the session.
+- Event `$C5 KEY`: `+0 u8 n (1-41)`, `+1 u8 0`, then `n` entries of 6 bytes, in order: `u8 HID usage of page 7 (0 = a
+  character alone)`, `u8 flags (bit 0 down, bit 1 repeat)`, `u8 modifiers after it`, `u8 0`, `u16 character in the
+  user's layout (Unicode; $08, $09, $0D, $1B, $7F for Backspace, Tab, Enter, Esc, Delete; 0 = none, and with every
+  release)`.
+- Event `$C6 KEYB_STATE`: the response of KEYB again, when it changes with the keyboard open.
+
+### 8.14 Messages between friends (msg, protocol 2)
+
+Short texts between accounts that are friends already. Needs a game whose registry entry allows messages, a paired account
+and internet. The cloud refuses anyone else and never says why.
+
+- `$39 MSG_SEND` request: `+0 u32 friend id`, `+4 text` (UTF-8, no NUL, 1-48 characters). Response: `+0 u32 message id`.
+  Errors: `E_DENIED(7)` (not a friend), `E_RATE`, `E_QUOTA` (too many wait for that friend), `E_BADREQ`.
+- `$3A MSG_FRIENDS` request: `+0 u8 page`. Response: `+0 u16 entries of the whole list (8 a page)`, `+2 u8 page`,
+  `+3 u8 n`, then `n` entries of 30 bytes: `u32 id`, `u8 presence (0 offline, 1 online, 2 busy, 3 playing, 4 in a
+  match)`, `char[25] nickname (NUL-terminated)`. A page may hold fewer than 8 (requests not answered yet are left out).
+- `$3B MSG_OPEN` request: `+0 u8 (1 = the messages that arrive go to this game, 0 = no more)`. Response: empty.
+- Event `$C7 MSG`: `+0 u32 message id`, `+4 u32 sender id`, `+8 char[25] nickname (NUL-terminated)`, `+33 text`
+  (UTF-8, NUL-terminated). A message is delivered once.
+
+### 8.15 Sockets (socket, protocol 2)
+
+> The first betas of Link 1.2 answer protocol 2 without sockets: they leave service bit 10 clear and answer these ops
+> `E_UNSUPPORTED`. Decide by the bit, never by the protocol number.
+
+One persistent connection to a server of the game: a **WebSocket** (RFC 6455) over TLS that the Link opens and keeps,
+and whose messages it carries both ways. It is for a game whose server pushes data many times a second (an online world, a
+lobby, a live event), which FETCH cannot do (20 opens a minute, one direction per open).
+
+The Link does not understand the messages. The game's flow control is the one of FETCH: **the Link writes a message only
+into a buffer the game named**, as the answer to a receive, so nothing the game did not ask for ever lands in the mailbox.
+
+#### `$34 SOCK_OPEN`
+
+| Offset | Size | Field |
+|---|---|---|
+| +0 | 1 | flags: bit 0 `LATEST` (see "The queue"); the others 0 |
+| +1 | 1 | reserved, 0 |
+| +2 | 1 | url length (1-235) |
+| +3 | n | the url: `wss://host/path?query` |
+
+Response, once the server accepted the connection (at most 10 s): `+0 u8 socket id (1-255)`, `+1 u8 0`, `+2 u16 longest
+message either way (4096)`.
+
+- One socket per session: a second open while one is open or opening is `E_BUSY`. A socket that ended does not count.
+  Ids go 1, 2, 3 ... 255, 1 ..., so a late request never reaches another socket.
+- The URL follows the rules of a FETCH (section 8.8: approved domain, port 443, no user info, a name and never an IP
+  address) with `wss` in the place of `https`. A domain approved as `proxy` is `E_DOMAIN`: a socket is always direct.
+  Redirects are not followed.
+- The upgrade carries `Host`, `User-Agent: sd2snes-link-sdk/1`, `X-SD2SNES-App: <app_id hex>` and the WebSocket's own
+  headers: no `Origin`, no cookies, no token, nothing about the user, no extension (no compression) and no subprotocol.
+  The game identifies its player to its own server inside the messages.
+- Errors: as an open's (section 8.8), and `E_REMOTE` with `+0 u16 detail 6`, `+2 u16 HTTP status` when the server
+  answered anything but `101`.
+- It counts in the 20 opens a minute of section 9.
+
+#### `$35 SOCK_SEND`
+
+| Offset | Size | Field |
+|---|---|---|
+| +0 | 1 | socket id |
+| +1 | 1 | flags: bit 0 `TEXT` (a text message; clear = binary), bit 1 `BULK`; the others 0 |
+| +2 | n | without `BULK`: the message, 1-246 bytes |
+| +2 | 2 | with `BULK`: its bulk offset, |
+| +4 | 2 | ... and its length (1-4096) |
+
+One request is one message. Response: empty, when the Link took the message (not when the server got it). In a game loop
+send with tag 0 (section 7.2): only a failure is answered. With `BULK` use a tag: the range is the host's until the answer.
+
+Messages leave in the order sent, or not at all: `E_BUSY` when the connection still holds earlier ones (that message is
+gone; send the newer state at the next frame), `E_RATE` above 60 messages or 16 KB a second, `E_NOTFOUND` when there is no such
+socket or it ended, `E_RANGE`, `E_BADREQ`.
+
+#### `$36 SOCK_RECV`
+
+Request: `+0 u8 socket id`, `+1 u8 0`, `+2 u16 bulk offset`, `+4 u16 max bytes (1-4096)`. The tag must not be 0 (`E_BADREQ`).
+The request **stays pending until a message arrives**, with no timeout, and takes exactly one message. Response:
+
+| Offset | Size | Field |
+|---|---|---|
+| +0 | 1 | socket id |
+| +1 | 1 | flags: bit 0 `TEXT`, bit 1 `CUT` (longer than max: the rest was dropped), bit 7 `CLOSED` (no message: the socket ended) |
+| +2 | 2 | bytes written to the bulk range (0 is a valid empty message) |
+| +4 | 2 | the message's whole length |
+| +6 | 2 | the bulk offset this receive named |
+| +8 | 2 | messages replaced or dropped since the last answer (only with `LATEST`), at most 65535 |
+| +10 | 2 | with `CLOSED`: the WebSocket close code: 1000 with why 0; the server's own with why 1 (1005 when it gave none); 1006 with why 2; 1002 or 1009 (too long) with why 3; 1001 with why 4 |
+| +12 | 1 | with `CLOSED`: why: 0 the game closed it, 1 the server closed, 2 the connection was lost, 3 the server broke the protocol or sent a message over 4096 bytes, 4 withdrawn (section 12.1, the SDK's state left `READY`) |
+
+- Up to **4 receives** may be pending, each on its own range, answered in the order sent. They count against "max in
+  flight" (`B+$49`). A fifth is `E_BUSY`. Two are enough for most games: one being filled, one being read.
+- The message goes to the cartridge before its response slot and `rsp_head`, so a message announced is always whole.
+- Errors: `E_NOTFOUND`, `E_RANGE` (also max 0 or over 4096), `E_BUSY`, `E_BADREQ`.
+
+#### The queue
+
+Messages that arrive with no receive pending wait in the Link: at most 8 messages. What happens then is the game's choice at
+the open:
+
+- **Without `LATEST`** nothing is lost: with the queue full the Link stops reading the connection (TCP back-pressure)
+  until the game receives. For chat, turns, transactions.
+- **With `LATEST`** a new message replaces the waiting one that has the same kind (text or binary) and the **same first
+  byte**, and goes to the end of the queue; with the queue full of different ones the oldest is dropped. For a server that
+  sends whole snapshots: a game that lost a few frames gets the newest state of each type at once, never a backlog of old ones. A
+  protocol that uses it puts the type in the first byte, and repeats what must not be lost until the game confirms it.
+
+#### The end of a socket
+
+`$37 SOCK_CLOSE` request: `+0 u8 socket id`. Response: empty, also for a socket that ended already. The Link sends the
+close frame (code 1000); receives still pending are answered with `CLOSED` first (code 1000, why 0).
+
+When the other side ends it, the messages already waiting are delivered first; then every receive, pending or new, answers
+`CLOSED` until the game closes it, opens another or the session ends. There is no event for it: a game that keeps a
+receive pending always knows. The Link closes the socket at the end of the session (section 7.4), when the game ends, and
+when the host state leaves `READY`.
+
+**The Link never reconnects by itself**: the server's session is the game's business. The game opens again, waiting 2 s at
+first and doubling to 30 s.
+
+**Keeping it alive.** The Link answers the server's pings, and pings after 30 s without a byte from it; 30 s more without
+any and the connection is lost. A paused console (the in-game menu, a savestate being written) sends nothing: the
+Link holds the socket, but a server that expects the game to speak must bear the silence or treat it as an absence. After a
+loaded savestate the game opens a new session (section 5.3), which closes the old socket.
+
+#### A game loop
+
+```
+start:       lk_open, then with the socket bit set in B+$46: SOCK_OPEN(LATEST, "wss://play.example.com/ws")
+opened:      SOCK_RECV(id, bulk $0000, 1024)   SOCK_RECV(id, bulk $0400, 1024)
+every frame: lk_poll; for each answer of SOCK_RECV:
+                 CLOSED -> the "connection lost" screen, wait, SOCK_OPEN again
+                 else   -> DMA the message from its bulk offset to WRAM, then SOCK_RECV on the same offset
+             when the player's state changed, or twice a second: SOCK_SEND(tag 0, id, the state)
+```
+
+Request to server is 0-17 ms (the next look, section 6.5) plus the network. A message that finds a receive pending is
+written at the next look.
+
 ---
 
 ## 9. Limits (v1 defaults)
@@ -675,6 +825,7 @@ and an MSU-1 track would pause for all of it. So:
 | FETCH | 2 streams open; 20 opens/min per console per game (with FILE_FETCH); a read ≤ 32 KB, 4 reads of a stream in flight; POST body ≤ 4 KB; ≤ 8 MB per download; no daily limit; 10 s to the headers, 30 s idle; 3 redirects |
 | FILES | one FILE_FETCH at a time; names 1-32 `[A-Za-z0-9._-]`; per-file sanity limit `file_bytes` (default 256 MB); otherwise the card's free space |
 | Presence (extension) | 64 chars, 1 per 15 s |
+| Sockets (protocol 2) | 1 per session; a message ≤ 4096 B (246 B inline); 4 receives pending; 8 messages waiting; sends 60/s and 16 KB/s; opens in the FETCH limit; 10 s to open |
 | PEER_SEND (extension) | 200 B, 60/s, 12 KB/s |
 | LED (extension) | 10 per second, 10 s per pattern |
 | All other cloud ops together (extensions) | 60 per minute per console per game (burst 20); FETCH has its own limits above |
@@ -707,7 +858,7 @@ enabled), bit 3 `DEVMODE` (section 12.5), bit 4 `RA` (reserved: always clear, be
 | `$00` | `OK` | per op |
 | `$01` | `E_UNSUPPORTED` | none (unknown op: a newer library on an older Link) |
 | `$02` | `E_BADREQ` | none (bad length, field out of range, epoch mismatch) |
-| `$03` | `E_DENIED` | `+0 u8 reason`: 1 not registered, 2 the SDK is not available, 3 user setting, 4 needs a paired account, 5 not in this state, 6 app disabled |
+| `$03` | `E_DENIED` | `+0 u8 reason`: 1 not registered, 2 the SDK is not available, 3 user setting, 4 needs a paired account, 5 not in this state, 6 app disabled, 7 not a friend (section 8.14) |
 | `$04` | `E_OFFLINE` | none |
 | `$05` | `E_BUSY` | none (too many in flight, another session) |
 | `$06` | `E_RATE` | `+0 u16 retry after (s)` |
@@ -760,6 +911,7 @@ enabled), bit 3 `DEVMODE` (section 12.5), bit 4 `RA` (reserved: always clear, be
 | `POST /v1/sdk/fetch` | the check of an open: `{app_id, crc, url, method, target: "memory"\|"file"}` (`file` = a FILE_FETCH, GET only) → `{mode: "direct"\|"proxy", ticket, max_bytes, ttl, target}` (`max_bytes`: `fetch_bytes` for memory, `file_bytes` for a file); `403 domain\|not_registered\|app_disabled`, `429 rate` |
 | `POST /v1/sdk/proxy` | a proxy fetch: `{ticket, method, start?, if_none_match?, if_range?, ctype?, body_b64?}` → the upstream status and body streamed as they come (`X-SDK-Status`, `X-SDK-Total`, `X-SDK-ETag`, `X-SDK-Type`, `X-SDK-Ranges`) |
 | `POST /v1/sdk/fetch/report` | `{ticket, bytes}`: what the game really read (figures for the registry; no daily limit, section 9) |
+| `POST /v1/sdk/fetch` with `target: "socket"` | (protocol 2) the check of a SOCK_OPEN: the `wss` url, `method: "GET"` → `{mode: "direct", ticket, ttl, target}`; the same refusals, and `403 not_registered` when the entry does not allow sockets. Asked again with `renew: <ticket>` every `ttl` seconds while the socket is open: a `403` closes it (why 4), no answer or any other status keeps it and is retried every 60 s. At the end, `POST /v1/sdk/fetch/report` with the bytes of both directions |
 | `POST /v1/sdk/presence` | `{app_id, text}` (only with the device's presence opt-in; extension: mock only) |
 | rooms | the Link Play routes with `kind: "sdk"` and `game: {app_id, rom_crc32}` (extension: not in this version) |
 
@@ -773,6 +925,10 @@ Errors: `{error, message, retry_after?}` with `400 bad_request`, `403 not_regist
 - A new op on an old Link: `E_UNSUPPORTED`. A new field in a request: appended at the end of the payload; older
   hosts ignore extra bytes. A new field in a response: appended; older libraries ignore it.
 - A host must accept requests with a payload longer than the fields it knows.
+- **Protocol versions.** 1: the base. 2: keyb, msg and socket. `B+$48` is the highest the host speaks. HELLO answers the
+  highest both sides speak: 1 to a library with `lib_minor` 0 or 1, 2 with 2 or more. Nothing of an older
+  protocol moves, and a host sends a new event only to a session that asked for it, so any library works with any host. A game
+  decides by the service bit, never by the version alone.
 
 ---
 
@@ -784,7 +940,7 @@ A game gets an **app_id** (8 random bytes, shown as 16 hex digits) by being regi
 later by the developer, reviewed). The entry holds: name, contact, `enabled`, allowed services, approved domains
 (each `{host, wildcard, mode}`, approved by an admin), score boards, quota overrides, and optionally the CRC32 list of
 release builds (`crc_lock`: when not empty, a ROM whose CRC is not in it is treated as unregistered outside developer
-mode). **Registration**: a minimal entry (name, CRC32s, contact) that a developer makes in the GameDB without
+mode), and whether the game may use messages (section 8.14) and sockets (section 8.15), both off until an admin allows them. **Registration**: a minimal entry (name, CRC32s, contact) that a developer makes in the GameDB without
 approval gives the app_id and access to the **public list** of approved domains; a domain outside it is asked for per
 game and needs an admin's approval. An unregistered game gets `core` only (and its own folder on the card, section 8.12).
 
@@ -813,7 +969,7 @@ again at the next load), "Delete files" empties the folder. Both only in the men
 A developer-mode switch in the Link's web page (owner of the device only), with the URL of an SDK server on the
 LAN (`http://<lan host>:<port>`). With it on, the Link sends every SDK cloud request of every game to that server
 instead of the GameDB (same API, section 11.3, no token), ignores the registry (all services allowed, app_id 0 accepted,
-direct HTTP to any https domain the server lists in its `/v1/sdk/apps` answer), and sets `DEVMODE` (`B+$45` bit 3) so
+direct HTTP to any https domain the server lists in its `/v1/sdk/apps` answer; a socket to those domains with `wss`, and with plain `ws`, any port, to the host of the SDK server's own URL, so a game server on the developer's computer needs no certificate), and sets `DEVMODE` (`B+$45` bit 3) so
 the game can show it. The mock in `mock/` is such a server. The firmware's consent still applies.
 
 ### 12.6 RetroAchievements
@@ -835,8 +991,11 @@ In the three cases the game goes on offline, and may look at the host state agai
 ## 13. Security notes
 
 - The game cannot reach anything outside `$E0-$EF` and its own BRAM read path; `$2BB2` stays out of its reach (section 5.2).
-- The Link never opens a connection the registry did not approve and never forwards arbitrary sockets (v1 has no
-  socket service).
+- The Link never opens a connection the registry did not approve and never forwards arbitrary sockets: the socket service
+  (section 8.15) is a WebSocket over TLS to an approved domain, never raw TCP or UDP, and needs a permission of its own.
+- A socket's domain is resolved, checked and pinned as a FETCH's (below), and its grant is renewed while it is open, so a
+  game or a domain withdrawn loses an open socket too. Outside developer mode there is no plain `ws`.
+- The game's server sees the player's IP address, as it does with a direct FETCH.
 - No DNS rebinding: the Link resolves a URL's name once, refuses it when any address is private, loopback,
   link-local, CGNAT, multicast or reserved, and connects to the address it checked, never to a second resolution; TLS
   SNI, the certificate's name check and the HTTP `Host` header stay the URL's own name. Every redirect is resolved,
@@ -877,6 +1036,12 @@ In the three cases the game goes on offline, and may look at the host state agai
 - **No daily limit.** A download to memory is limited to 8 MB, a file to the registry's `file_bytes`, and opens to 20
   a minute (FETCH_OPEN and FILE_FETCH together). The bytes a game reads are reported to the GameDB as figures, not
   counted against a quota.
+- **A WebSocket, not a raw socket.** Messages keep their borders (one message, one receive, no reassembly on the
+  65816), TLS and the domain rules are the same as FETCH's, and a browser version of the game can share the server.
+- **Receives named by the game, not events.** An event slot holds 248 bytes and arrives whether the game is ready or not. A
+  receive puts up to 4 KB where the game wants it, one DMA away from WRAM, and the end of the socket needs no event.
+- **`LATEST` by the first byte.** The one thing the Link looks at. Without it a game that lost frames would read old
+  snapshots one by one and stay behind; with a queue of one it would lose a message of another type.
 - **Scope of this version.** POST bodies up to 4 KB; the proxy caches briefly (ETag / Cache-Control, at most 10 minutes); one
   pseudonymous id per game, the nickname only with permission; developer mode per Link with a LAN server; a Link
   without a paired account may use the SDK, with quotas per device. Multiplayer, Game Boy games and games on cores

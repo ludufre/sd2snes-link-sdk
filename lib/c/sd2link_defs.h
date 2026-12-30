@@ -4,7 +4,7 @@
 #define SD2LINK_DEFS_H
 
 #define LK_LIB_MAJOR 0x01
-#define LK_LIB_MINOR 0x00
+#define LK_LIB_MINOR 0x02
 #define LK_IDREG 0x2BC0
 #define LK_IDREG_MAGIC 0x53
 #define LK_IDREG_CAP_SDK 0x10
@@ -65,6 +65,9 @@
 #define LK_SV_HTTP 0x20
 #define LK_SV_PRESENCE 0x40
 #define LK_SV_ROOMS 0x80
+#define LK_SV_KEYB 0x100
+#define LK_SV_MSG 0x200
+#define LK_SV_SOCKET 0x400
 #define LK_OP_HELLO 0x01
 #define LK_OP_STATUS 0x02
 #define LK_OP_TIME 0x03
@@ -89,6 +92,10 @@
 #define LK_OP_ROOM_JOIN 0x31
 #define LK_OP_ROOM_LEAVE 0x32
 #define LK_OP_PEER_SEND 0x33
+#define LK_OP_SOCK_OPEN 0x34
+#define LK_OP_SOCK_SEND 0x35
+#define LK_OP_SOCK_RECV 0x36
+#define LK_OP_SOCK_CLOSE 0x37
 #define LK_RSP 0x80
 #define LK_EV_HOST_STATE 0xC0
 #define LK_EV_ROOM_STATE 0xC1
@@ -123,6 +130,20 @@
 #define LK_FD_EOF 0x01  /* read answer flags */
 #define LK_FETCH_READ_MAX 0x8000  /* one read at most (the game names a range of the bulk area) */
 #define LK_FETCH_DEPTH 0x04  /* reads of one stream in flight at once, answered in order */
+#define LK_SOCK_MSG_MAX 0x1000
+#define LK_SOCK_DEPTH 0x04
+#define LK_REMOTE_HTTP 0x06
+#define LK_SKO_LATEST 0x01
+#define LK_SKS_TEXT 0x01
+#define LK_SKS_BULK 0x02
+#define LK_SKR_TEXT 0x01
+#define LK_SKR_CUT 0x02
+#define LK_SKR_CLOSED 0x80
+#define LK_SKW_GAME 0x00
+#define LK_SKW_SERVER 0x01
+#define LK_SKW_LOST 0x02
+#define LK_SKW_PROTOCOL 0x03
+#define LK_SKW_WITHDRAWN 0x04
 #define LK_FILE_NAME_MAX 0x20  /* 1-32 of [A-Za-z0-9._-], not starting with '.' */
 #define LK_FILE_READ_MAX 0x8000
 #define LK_TAG_NONE 0x00  /* fire-and-forget */

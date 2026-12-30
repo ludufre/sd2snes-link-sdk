@@ -60,7 +60,9 @@ class CLibrary(unittest.TestCase):
                            "lk_file_fetch": [p, u8, p, u8, u8, p, u8], "lk_file_list": [u16],
                            "lk_file_read": [p, u8, u32, u16, u16], "lk_file_delete": [p, u8], "lk_file_space": [],
                            "lk_room_create": [], "lk_room_join": [p], "lk_room_leave": [],
-                           "lk_peer_send": [u8, p, u8], "lk_poll": [ctypes.POINTER(u8)],
+                           "lk_peer_send": [u8, p, u8],
+                           "lk_sock_open": [p, u8, u8], "lk_sock_send": [u8, p, u8],
+                           "lk_sock_send_bulk": [u8, u16, u16], "lk_sock_recv": [u8, u16, u16], "lk_sock_close": [u8], "lk_poll": [ctypes.POINTER(u8)],
                            "lk_bulk_read": [u16, p, u16], "lk_bulk_write": [u16, p, u16]}.items():
             f = getattr(L, name)
             f.argtypes, f.restype = args, u8
@@ -345,6 +347,22 @@ class CLibrary(unittest.TestCase):
         self.assertEqual(bytes(got), data)
         L.lk_bulk_vram(0x100, 0x1000, 64)
         self.assertEqual(bytes(vram[0x2000:0x2040]), bytes(self.mem.mb[0x4100:0x4140]))
+
+    def test_socket_requests_are_the_spec_s_bytes(self):
+        L = self.lib
+        self.assertEqual(L.lk_detect(), P.SDK_OPEN)
+        self.assertTrue(L.lk_open())
+        for n, (fn, args, want) in enumerate((
+                (L.lk_sock_open, (b"wss://a.example/", 16, 1), b"\x34\x01\0\x10wss://a.example/"),
+                (L.lk_sock_send, (7, b"hey", 3), b"\x35\x07\0hey"),
+                (L.lk_sock_send_bulk, (7, 0x1234, 4096), b"\x35\x07\x02\x34\x12\0\x10"),
+                (L.lk_sock_recv, (7, 0x0400, 1024), b"\x36\x07\0\0\x04\0\x04"),
+                (L.lk_sock_close, (7,), b"\x37\x07")), 1):
+            self.assertTrue(fn(*args))
+            s = P.Slot.decode(self.mem.read(0xEF0100 + n * 256, 256))
+            self.assertEqual(bytes([s.op]) + s.payload, want)
+            self.assertEqual(s.tag == 0, fn is L.lk_sock_send)
+        self.assertEqual(L.lk_sock_send(7, b"x" * 247, 247), 0)
 
 
 @unittest.skipIf(subprocess.run([CC, "--version"], capture_output=True).returncode, "no C compiler")

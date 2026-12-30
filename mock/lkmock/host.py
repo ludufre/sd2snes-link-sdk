@@ -170,6 +170,8 @@ class MailboxHost:
 
     def _publish(self) -> None:
         st, fl, sv = self.state(), self.flags(), self.services()
+        if st != P.ST_READY:
+            self.sv.sock_withdraw(self)
         if self._key is not None and (st, fl, sv) != self._key and self.host_epoch:
             self.event(P.EV_HOST_STATE, struct.pack("<BBH", st, fl, sv))   # SPEC 8.11
         self._key = (st, fl, sv)
@@ -181,7 +183,7 @@ class MailboxHost:
         h[P.H_HEARTBEAT - 0x40] = self.heartbeat
         h[P.H_HFLAGS - 0x40] = fl
         struct.pack_into("<H", h, P.H_SERVICES - 0x40, sv)
-        h[P.H_PROTO - 0x40] = 1
+        h[P.H_PROTO - 0x40] = P.PROTO
         h[P.H_MAXFLIGHT - 0x40] = self.cfg.max_inflight
         struct.pack_into("<H", h, P.H_MAXPAYLOAD - 0x40, P.MAX_PAYLOAD)
         b = bytes(h)
@@ -218,7 +220,7 @@ class MailboxHost:
         st = self.state()
         if s.op == P.OP_HELLO:
             ver = self.cfg.version.encode()[:15].ljust(16, b"\0")
-            return self._answer(s, P.OK, struct.pack("<BBBBHH", 1, st, self.flags(), self.cfg.max_inflight,
+            return self._answer(s, P.OK, struct.pack("<BBBBHH", self._proto(s), st, self.flags(), self.cfg.max_inflight,
                                                      self.services(), P.MAX_PAYLOAD) + ver)
         if s.op == P.OP_STATUS:
             return self._answer(s, P.OK, struct.pack("<BBbBH", st, self.flags(), self.cfg.rssi, 0, self.services()))
@@ -237,8 +239,11 @@ class MailboxHost:
             if not self.cfg.online and need not in (P.SV_CORE, P.SV_LED):
                 return self._answer(s, P.E_OFFLINE)
             return self._answer(s, P.E_DENIED, bytes([P.DENY_UNREGISTERED]))
+        if s.op in (P.OP_SOCK_OPEN, P.OP_SOCK_RECV) and s.tag == P.TAG_NONE:
+            return self._answer(s, P.E_BADREQ)
         cloud = need not in (P.SV_CORE, P.SV_LED) and s.op not in P.CARD_OPS
-        if cloud and sum(1 for p in self.out if p.cloud) >= self.cfg.max_inflight:
+        flight = sum(1 for p in self.out if p.cloud) + self.sv.sock_pending(self)
+        if (cloud or s.op == P.OP_SOCK_RECV) and flight >= self.cfg.max_inflight:
             return self._answer(s, P.E_BUSY)
         sid = s.payload[0] if s.op == P.OP_FETCH_READ and s.payload else 0
         if sid and sum(1 for p in self.out if p.sid == sid and p.slot.op == P.OP_FETCH_READ | P.RSP) >= P.FETCH_DEPTH:
@@ -253,6 +258,10 @@ class MailboxHost:
         if status is None:
             return                                         # answered later through reply() (FILE_FETCH)
         self._answer(s, status, payload, cloud=cloud, sid=sid)
+
+    def _proto(self, s: P.Slot) -> int:
+        minor = s.payload[1] if len(s.payload) > 1 else 0
+        return P.PROTO if minor >= 2 else 1
 
     def _card_ok(self) -> bool:
         return bool(self.app)                  # the game's own folder: offline and unregistered too

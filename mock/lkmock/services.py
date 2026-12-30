@@ -30,6 +30,7 @@ from typing import Callable
 
 from . import proto as P
 from .fetch import RemoteError, Site, check_url, real_open
+from .sock import Sock, check_ws_url
 
 KEY_RE = re.compile(rb"^[A-Za-z0-9._-]{1,32}$")
 KV_VALUE_MAX = 4096
@@ -163,6 +164,11 @@ class Services:
         self._sdk_dir = sdk_dir                # the card's /sd2snes/sdk/ (a temporary one when None)
         self.card_free_kb: int | None = None   # the card's free space as FILE_SPACE says it (None = the disk's)
         self.card_fileoff = True               # the firmware has NB_CAP3_FILEOFF (SPEC 8.12)
+        self.socks: dict[int, dict] = {}
+        self.sock_id = 0
+        self.plain_hosts = {"localhost", "127.0.0.1"}
+        self.sock_ttl = 600
+        self.withdrawn: set = set()
         self.file_jobs: dict[bytes, dict] = {}  # app_id -> the FILE_FETCH running into its folder
         self.hub = hub or RoomHub()
         self.apps: dict[bytes, App] = {}
@@ -238,7 +244,122 @@ class Services:
         with self.lock:
             self._pending_ev.setdefault(id(host), []).append(Event(op, payload))
 
+    def _sock(self, host, sid=None):
+        k = self.socks.get(id(host))
+        return k if k and (sid is None or k["s"].sid == sid) else None
+
+    def sock_pending(self, host) -> int:
+        k = self._sock(host)
+        return len(k["s"].pending) + (1 if k["open"] else 0) if k else 0
+
+    def sock_withdraw(self, host) -> None:
+        k = self._sock(host)
+        if k and k["s"].state != "ended":
+            if k["open"]:
+                host.reply(k["open"], P.E_DENIED, bytes([P.DENY_STATE]))
+                k["open"] = None
+            k["s"].close(1001, P.SKW_WITHDRAWN)
+
+    def sock_check(self, host, url: bytes, plain_hosts):
+        app = self.app(host.app_id)
+        if app.registered and not app.services & P.SV_SOCKET:
+            return P.E_DENIED, None
+        dev = not app.registered and self.dev_open
+        s = check_ws_url(url, lambda name: self.host_allowed(host, name) and self.domain_mode(host, name) == "direct",
+                         plain_hosts if dev else ())
+        if s is None:
+            return P.E_DOMAIN, None
+        b = self.buckets.setdefault(("fetch", host.app_id, self.account(host)), _Bucket(FETCH_PER_MIN, 60, FETCH_PER_MIN))
+        return (P.E_RATE, None) if b.take(self.clock()) else (P.OK, s)
+
+    def _sock_open(self, pl, host):
+        if len(pl) < 3 or pl[0] & ~P.SKO_LATEST or pl[1] or not 1 <= pl[2] <= 235 or len(pl) < 3 + pl[2]:
+            return P.E_BADREQ, b""
+        k = self._sock(host)
+        if k and k["s"].state != "ended":
+            return P.E_BUSY, b""
+        st, url = self.sock_check(host, pl[3:3 + pl[2]], self.plain_hosts)
+        if st != P.OK:
+            return st, bytes([P.DENY_UNREGISTERED]) if st == P.E_DENIED else struct.pack("<H", 60) if st == P.E_RATE else b""
+        if k:
+            self._sock_answers(host, k)
+        self.sock_id = self.sock_id % 255 + 1
+        s = Sock(self.sock_id, url, host.app_id, bool(pl[0] & P.SKO_LATEST), None)
+        self.socks[id(host)] = {"s": s, "open": host.cur, "msgs": _Bucket(60, 1, 60), "tok": 16384.0, "at": self.clock()}
+        return None, b""
+
+    def _sock_send(self, pl, host):
+        if len(pl) < 3 or pl[1] & ~(P.SKS_TEXT | P.SKS_BULK):
+            return P.E_BADREQ, b""
+        k = self._sock(host, pl[0])
+        if not k or k["s"].state != "open" or k["open"]:
+            return P.E_NOTFOUND, b""
+        data = pl[2:]
+        if pl[1] & P.SKS_BULK:
+            if len(pl) < 6:
+                return P.E_BADREQ, b""
+            off, n = struct.unpack_from("<HH", pl, 2)
+            if not 1 <= n <= P.SOCK_MSG_MAX or not host.bulk_ok(off, n):
+                return P.E_RANGE, b""
+            data = host.bulk_read(off, n)
+        now = self.clock()
+        k["tok"] = min(16384.0, k["tok"] + (now - k["at"]) * 16384)
+        k["at"] = now
+        if k["tok"] < len(data) or k["msgs"].take(now):
+            return P.E_RATE, struct.pack("<H", 1)
+        k["tok"] -= len(data)
+        return (P.OK if k["s"].send(data, bool(pl[1] & P.SKS_TEXT)) else P.E_NOTFOUND), b""
+
+    def _sock_recv(self, pl, host):
+        if len(pl) < 6:
+            return P.E_BADREQ, b""
+        k = self._sock(host, pl[0])
+        if not k or k["open"]:
+            return P.E_NOTFOUND, b""
+        off, most = struct.unpack_from("<HH", pl, 2)
+        if not 1 <= most <= P.SOCK_MSG_MAX or not host.bulk_ok(off, most):
+            return P.E_RANGE, b""
+        if len(k["s"].pending) >= P.SOCK_DEPTH:
+            return P.E_BUSY, b""
+        k["s"].pending.append((host.cur, off, most))
+        self._sock_answers(host, k)
+        return None, b""
+
+    def _sock_close(self, pl, host):
+        if not pl:
+            return P.E_BADREQ, b""
+        k = self._sock(host, pl[0])
+        if not k or k["open"]:
+            return P.E_NOTFOUND, b""
+        k["s"].close(1000, P.SKW_GAME)
+        k["s"].q.clear()
+        self._sock_answers(host, k)
+        del self.socks[id(host)]
+        return P.OK, b""
+
+    def _sock_answers(self, host, k):
+        for slot, payload in k["s"].answers(host.bulk_write):
+            host.reply(slot, P.OK, payload)
+
+    def _sock_tick(self, host):
+        k = self._sock(host)
+        if not k:
+            return
+        if k["open"]:
+            if k["s"].result is None:
+                return
+            st, payload = k["s"].result
+            host.reply(k["open"], st, payload)
+            k["open"] = None
+            if st != P.OK:
+                del self.socks[id(host)]
+                return
+        self._sock_answers(host, k)
+
     def end_session(self, host):
+        k = self.socks.pop(id(host), None)
+        if k:
+            k["s"].close(1001, P.SKW_WITHDRAWN)
         for sid in list(self._streams(host)):
             self._close_stream(host, sid)
         job = self.file_jobs.get(host.app_id)
@@ -255,7 +376,7 @@ class Services:
             fn = self._ops.get(op)
             if fn is None:
                 return P.E_UNSUPPORTED, b""
-            if P.OP_SERVICE[op] not in (P.SV_CORE, P.SV_LED, P.SV_ROOMS, P.SV_HTTP):   # FETCH has limits of its own
+            if P.OP_SERVICE[op] not in (P.SV_CORE, P.SV_LED, P.SV_ROOMS, P.SV_HTTP, P.SV_SOCKET):   # FETCH has limits of its own
                 key = (host.app_id, self.account(host))
                 b = self.buckets.setdefault(key, _Bucket(CLOUD_PER_MIN, 60, CLOUD_BURST))
                 wait = b.take(self.clock())
@@ -719,6 +840,7 @@ class Services:
         """One look's share of a running FILE_FETCH: at most FILE_POLL_BYTES, a FILE_PROGRESS event at most
         every 64 KB, and the answer at the end. Called by the host at every poll."""
         with self.lock:
+            self._sock_tick(host)
             job = self.file_jobs.get(host.app_id)
             if job is None or job["host"] is not host:
                 return
@@ -875,4 +997,6 @@ class Services:
         P.OP_PRESENCE: _presence,
         P.OP_ROOM_CREATE: _room_create, P.OP_ROOM_JOIN: _room_join, P.OP_ROOM_LEAVE: _room_leave,
         P.OP_PEER_SEND: _peer_send,
+        P.OP_SOCK_OPEN: _sock_open, P.OP_SOCK_SEND: _sock_send, P.OP_SOCK_RECV: _sock_recv,
+        P.OP_SOCK_CLOSE: _sock_close,
     }

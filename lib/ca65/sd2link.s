@@ -25,6 +25,7 @@
 .export lk_fetch_open, lk_fetch_read, lk_fetch_close, lk_presence, lk_errtext
 .export lk_file_fetch, lk_file_list, lk_file_read, lk_file_delete, lk_file_space
 .export lk_room_create, lk_room_join, lk_room_leave, lk_peer_send
+.export lk_sock_open, lk_sock_send, lk_sock_send_bulk, lk_sock_recv, lk_sock_close
 .export lk_bulk_dma, lk_bulk_vram
 .export lk_ptr, lk_vptr, lk_len, lk_vlen, lk_arg, lk_req, lk_rsp, lk_ok, lk_sdkstat, lk_epoch
 .export lk_ram_size
@@ -984,6 +985,92 @@ no:     lda #0
         bcc :+
         LK_LEAVE_SEC
 :       LK_LEAVE_CLC
+.endproc
+
+.proc lk_sock_open
+        LK_ENTER
+        pha
+        lda #LK_OP_SOCK_OPEN
+        jsr begin_i
+        pla
+        sta lk_req+LKS_PAYLOAD+0
+        stz lk_req+LKS_PAYLOAD+1
+        lda lk_len
+        sta lk_req+LKS_PAYLOAD+2
+        rep #$10
+        ldx #LKS_PAYLOAD+3
+        jsr cpptr_i
+        LK_DONE
+.endproc
+
+.proc lk_sock_send
+        LK_ENTER
+        pha
+        lda #LK_OP_SOCK_SEND
+        jsr begin_i
+        stz lk_req+LKS_TAG
+        pla
+        sta lk_req+LKS_PAYLOAD+0
+        stz lk_req+LKS_PAYLOAD+1
+        rep #$10
+        ldx #LKS_PAYLOAD+2
+        jsr cpptr_i
+        jsr finish_i
+        lda #0
+        bcc :+
+        LK_LEAVE_SEC
+:       LK_LEAVE_CLC
+.endproc
+
+.proc lk_sock_send_bulk
+        LK_ENTER
+        pha
+        rep #$10
+        phx
+        phy
+        lda #LK_OP_SOCK_SEND
+        jsr begin_i
+        ply
+        sty lk_req+LKS_PAYLOAD+4
+        plx
+        stx lk_req+LKS_PAYLOAD+2
+        pla
+        sta lk_req+LKS_PAYLOAD+0
+        lda #LK_SKS_BULK
+        sta lk_req+LKS_PAYLOAD+1
+        ldx #LKS_PAYLOAD+6
+        LK_DONE
+.endproc
+
+.proc lk_sock_recv
+        LK_ENTER
+        pha
+        rep #$10
+        phx
+        phy
+        lda #LK_OP_SOCK_RECV
+        jsr begin_i
+        ply
+        sty lk_req+LKS_PAYLOAD+4
+        plx
+        stx lk_req+LKS_PAYLOAD+2
+        pla
+        sta lk_req+LKS_PAYLOAD+0
+        stz lk_req+LKS_PAYLOAD+1
+        ldx #LKS_PAYLOAD+6
+        LK_DONE
+.endproc
+
+.proc lk_sock_close
+        LK_ENTER
+        pha
+        lda #LK_OP_SOCK_CLOSE
+        jsr begin_i
+        pla
+        sta lk_req+LKS_PAYLOAD+0
+        rep #$10
+        ldx #LKS_PAYLOAD+1
+        LK_DONE
 .endproc
 
 ; ------------------------------------------------------------------ the bulk area by DMA (SPEC 6.4)

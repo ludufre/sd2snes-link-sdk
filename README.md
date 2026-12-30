@@ -97,6 +97,44 @@ while ((op = lk_recv())) {
 }
 ```
 
+## Sockets (SPEC section 8.15)
+
+One WebSocket to a server of the game, for a game whose server pushes data all the time (an online world, a lobby). Only
+with bit `LK_SV_SOCKET` in the services (`B+$46`): the first betas of Link 1.2 do not have it. A registered game also
+needs the permission of an admin. The URL is `wss://` on an approved domain; in developer mode also `ws://` to the
+computer of the SDK server, any port.
+
+| C | ca65 / asar (JSL; C = 1 sent, A = tag) |
+|---|---|
+| `lk_sock_open(url, ulen, flags)` | url `lk_ptr`/`lk_len`, A = flags (`LK_SKO_LATEST`) |
+| `lk_sock_send(sock, data, len)` | A = socket, data `lk_ptr`/`lk_len` (1-246): one binary message, only a failure is answered |
+| `lk_sock_send_bulk(sock, bulk_off, len)` | A = socket, X = bulk offset, Y = length (1-4096) |
+| `lk_sock_recv(sock, bulk_off, max)` | A = socket, X = bulk offset, Y = max (1-4096; up to 4 may be pending) |
+| `lk_sock_close(sock)` | A = socket |
+
+```c
+lk_sock_open("wss://play.example.com/ws", 25, LK_SKO_LATEST);
+/* each frame */
+while ((op = lk_recv())) {
+  p = LK_RSP_PAYLOAD;
+  if (op == (LK_OP_SOCK_OPEN | LK_RSP) && !lk_rsp[3]) {
+    sock = p[0];
+    lk_sock_recv(sock, 0x0000, 1024);
+    lk_sock_recv(sock, 0x0400, 1024);
+  } else if (op == (LK_OP_SOCK_RECV | LK_RSP)) {
+    if (lk_rsp[3] || (p[1] & LK_SKR_CLOSED)) lost();            /* wait 2 s, then 4, 8 ... 30, and open again */
+    else {
+      off = p[6] | (p[7] << 8);
+      lk_bulk_dma(off, 0x7E2000, p[2] | (p[3] << 8));
+      lk_sock_recv(sock, off, 1024);
+    }
+  }
+}
+if (changed) lk_sock_send(sock, state, sizeof state);
+```
+
+`python3 -m lkmock` needs `pip install websockets` for it.
+
 ## DLC on the card (SPEC section 8.12)
 
 The game's files live in `/sd2snes/sdk/<app_id>/` and nowhere else; names are 1-32 of `[A-Za-z0-9._-]`. The Link
@@ -146,7 +184,7 @@ The examples' ROMs carry the app_id `53444b4558414d50` (`SDKEXAMP`). The ROM ask
 ```sh
 examples/fetch/build.sh; examples/hello/build.sh; examples/dlc/build.sh   # ca65/ld65
 ASAR=/path/to/asar lib/asar/build.sh                   # asar 1.8+
-cd mock && python3 -m unittest tests.test_host tests.test_fetch tests.test_files tests.test_clib tests.test_transports
+cd mock && python3 -m unittest tests.test_host tests.test_fetch tests.test_files tests.test_clib tests.test_transports tests.test_sock
 python3 -m lkmock usb2snes --url ws://localhost:23074 --app-id 53444b4558414d50 --card /tmp/card
                                                        # an emulator through QUsb2Snes/SNI (LK_EMU builds)
 python3 -m lkmock server --port 8790                   # the developer-mode server for a real Link
