@@ -1,4 +1,4 @@
-# sd2snes+ Link SDK (v1, draft 3)
+# sd2snes+ Link SDK (v1, draft 4)
 
 Lets a SNES homebrew fetch content from the internet (news, a high-score table, DLC) through the sd2snes+ Link, into its own
 memory or straight into its own folder on the SD card, with the project's back end checking the game, the user's
@@ -6,7 +6,9 @@ consent and the approved domains.
 The protocol is in [SPEC.md](SPEC.md) (section 1A is the main flow). License: MIT.
 
 The sd2snes+ Link of this version serves the session (HELLO, STATUS), the downloads (FETCH) and the game's folder on
-the card (FILES). The extension services of SPEC section 8 (time, LED, identity, key/value store, scores, presence,
+the card (FILES). Version 1.2 of the Link, **in beta**, adds protocol 2: a Bluetooth keyboard, messages between friends
+and, from 1.2b4, [sockets](#sockets-spec-section-815), for a game with a server of its own. It needs firmware 3.2, also
+in beta. The other extension services of SPEC section 8 (time, LED, identity, key/value store, scores, presence,
 rooms) are specified, but only the mock serves them, when it plays the Link through usb2snes; a real Link answers them
 `E_UNSUPPORTED` ("NOT SUPPORTED"), also in developer mode.
 
@@ -100,8 +102,8 @@ while ((op = lk_recv())) {
 ## Sockets (SPEC section 8.15)
 
 One WebSocket to a server of the game, for a game whose server pushes data all the time (an online world, a lobby). Only
-with bit `LK_SV_SOCKET` in the services (`B+$46`): the first betas of Link 1.2 do not have it. A registered game also
-needs the permission of an admin. The URL is `wss://` on an approved domain; in developer mode also `ws://` to the
+with bit `LK_SV_SOCKET` in the services (`B+$46`): the Link has it from 1.2b4, in beta. A registered game also needs the
+permission of an admin. The URL is `wss://` on an approved domain; in developer mode also `ws://` to the
 computer of the SDK server, any port.
 
 | C | ca65 / asar (JSL; C = 1 sent, A = tag) |

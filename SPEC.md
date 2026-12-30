@@ -1,7 +1,18 @@
 # sd2snes+ Link SDK specification, v1
 
 Status: draft 4. It adds protocol 2: the keyboard (section 8.13), messages between friends (section 8.14) and sockets
-(section 8.15). Protocol 2 is in beta (firmware 3.2 and Link 1.2); the first betas of it have no sockets.
+(section 8.15).
+
+**Availability.** Protocol 2 is part of version 1.2 of the Link, with version 3.2 of the firmware. Both are in **beta**:
+until they are released, only players on the beta channels have it.
+
+| Link | Protocol | What it serves of protocol 2 |
+|---|---|---|
+| up to 1.1.0 (stable) | 1 | nothing |
+| 1.2b1 to 1.2b3 (beta) | 2 | keyboard, messages |
+| 1.2b4 and later (beta) | 2 | keyboard, messages, sockets |
+
+A game finds out at run time, by the service bits (`B+$46`, section 11.4), and never by a version number.
 
 This document describes how a SNES game (homebrew or a patched commercial game) talks to the **sd2snes+ Link**, the
 network dongle of the sd2snes / FXPAK PRO "sd2snes+" firmware, through the cartridge. It is written so that the game
@@ -435,7 +446,7 @@ continues with `RESUME`, section 1A).
 | 7 | rooms | ROOM_CREATE, ROOM_JOIN, ROOM_LEAVE, PEER_SEND | yes | yes | no (`E_UNSUPPORTED`) |
 | 8 | keyb | KEYB (section 8.13) | no | no | yes, from protocol 2 |
 | 9 | msg | MSG_SEND, MSG_FRIENDS, MSG_OPEN (section 8.14) | yes (+ messages allowed, + a paired account) | yes | yes, from protocol 2 |
-| 10 | socket | SOCK_OPEN, SOCK_SEND, SOCK_RECV, SOCK_CLOSE (section 8.15) | yes (+ sockets allowed, + approved domains) | yes | no: protocol 2 |
+| 10 | socket | SOCK_OPEN, SOCK_SEND, SOCK_RECV, SOCK_CLOSE (section 8.15) | yes (+ sockets allowed, + approved domains) | yes | yes, from Link 1.2b4 (protocol 2) |
 
 **Extensions.** TIME (section 8.3), LED (8.4), IDENTITY (8.5), KV (8.6), scores (8.7), PRESENCE (8.9) and rooms
 (8.10) are specified for a later version and served only by the mock (`mock/`) when it plays the Link through a
@@ -695,8 +706,8 @@ and internet. The cloud refuses anyone else and never says why.
 
 ### 8.15 Sockets (socket, protocol 2)
 
-> The first betas of Link 1.2 answer protocol 2 without sockets: they leave service bit 10 clear and answer these ops
-> `E_UNSUPPORTED`. Decide by the bit, never by the protocol number.
+> In beta: from Link 1.2b4. Links 1.2b1 to 1.2b3 answer protocol 2 without sockets: they leave service bit 10 clear and
+> answer these ops `E_UNSUPPORTED`. Decide by the bit, never by the protocol number.
 
 One persistent connection to a server of the game: a **WebSocket** (RFC 6455) over TLS that the Link opens and keeps,
 and whose messages it carries both ways. It is for a game whose server pushes data many times a second (an online world, a
